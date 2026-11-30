@@ -23,12 +23,12 @@ import {
   Loader2,
   ShieldCheck,
 } from 'lucide-react';
-import { Booking, Language, ScheduleSlot } from '../types';
+import { Booking, Language } from '../types';
 import {
   CALCULATED_SCHEDULE_SLOTS,
   VISIT_DURATION_MIN,
-  TRAVEL_BUFFER_MIN,
   SLOT_CYCLE_MIN,
+  saveStoredDayBookedCounts,
 } from '../data/santaData';
 
 interface MyBookingsDrawerProps {
@@ -37,6 +37,7 @@ interface MyBookingsDrawerProps {
   bookings: Booking[];
   onOpenVoucher: (booking: Booking) => void;
   onDeleteBooking: (id: string) => void;
+  onUpdateBookingStatus: (id: string, code: string, status: 'solicitud' | 'confirmada') => void;
   language: Language;
 }
 
@@ -46,6 +47,7 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
   bookings,
   onOpenVoucher,
   onDeleteBooking,
+  onUpdateBookingStatus,
   language,
 }) => {
   const [activeTab, setActiveTab] = useState<'requests' | 'route'>('requests');
@@ -62,6 +64,7 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
   const [needsSetup, setNeedsSetup] = useState(false);
   const [remoteBookings, setRemoteBookings] = useState<Booking[]>([]);
   const [loadingRemote, setLoadingRemote] = useState(false);
+  const [updatingBookingId, setUpdatingBookingId] = useState<string | null>(null);
 
   const isUnlocked = Boolean(accessToken);
 
@@ -100,6 +103,9 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
         const data = await res.json();
         if (Array.isArray(data.bookings)) {
           setRemoteBookings(data.bookings);
+        }
+        if (data.counts) {
+          saveStoredDayBookedCounts(data.counts);
         }
       }
     } catch {
@@ -159,9 +165,82 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
     setAuthError(null);
   };
 
+  const handleToggleBookingStatus = async (booking: Booking) => {
+    const nextStatus: 'solicitud' | 'confirmada' =
+      booking.status === 'confirmada' ? 'solicitud' : 'confirmada';
+    setUpdatingBookingId(booking.id);
+
+    try {
+      if (accessToken) {
+        const res = await fetch(`/api/bookings-access/records/${encodeURIComponent(booking.id)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        if (res.status === 401) {
+          setAccessToken(null);
+          setRemoteBookings([]);
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          setRemoteBookings((prev) =>
+            prev.map((rb) =>
+              rb.id === booking.id || rb.code === booking.code ? { ...rb, status: nextStatus } : rb
+            )
+          );
+          if (data.counts) {
+            saveStoredDayBookedCounts(data.counts);
+          }
+        }
+      }
+      onUpdateBookingStatus(booking.id, booking.code, nextStatus);
+    } catch {
+      // ignore transient network errors
+    } finally {
+      setUpdatingBookingId(null);
+    }
+  };
+
+  const handleDeleteRecord = async (booking: Booking) => {
+    setUpdatingBookingId(booking.id);
+    try {
+      if (accessToken) {
+        const res = await fetch(`/api/bookings-access/records/${encodeURIComponent(booking.id)}`, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        });
+        if (res.status === 401) {
+          setAccessToken(null);
+          setRemoteBookings([]);
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          setRemoteBookings((prev) =>
+            prev.filter((rb) => rb.id !== booking.id && rb.code !== booking.code)
+          );
+          if (data.counts) {
+            saveStoredDayBookedCounts(data.counts);
+          }
+        }
+      }
+      onDeleteBooking(booking.id);
+    } catch {
+      onDeleteBooking(booking.id);
+    } finally {
+      setUpdatingBookingId(null);
+    }
+  };
+
   if (!isOpen) return null;
 
-  // Merge local bookings and verified remote Stripe bookings (deduplicated by code)
+  // Merge local bookings and server-stored bookings (deduplicated by code, server status authoritative)
   const mergedBookings: Booking[] = (() => {
     const byCode = new Map<string, Booking>();
     for (const b of bookings) {
@@ -172,7 +251,12 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
         byCode.set(rb.code, rb);
       } else {
         const existing = byCode.get(rb.code)!;
-        byCode.set(rb.code, { ...existing, status: 'confirmada', paymentMethod: rb.paymentMethod });
+        byCode.set(rb.code, {
+          ...existing,
+          id: rb.id,
+          status: rb.status,
+          paymentMethod: rb.paymentMethod || existing.paymentMethod,
+        });
       }
     }
     return Array.from(byCode.values()).sort(
@@ -491,7 +575,7 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
             {loadingRemote && (
               <div className="flex items-center justify-center gap-2 text-xs text-stone-500 py-2">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700" />
-                <span>{language === 'es' ? 'Sincronizando reservas con Stripe...' : 'Syncing bookings with Stripe...'}</span>
+                <span>{language === 'es' ? 'Cargando reservas guardadas...' : 'Loading saved bookings...'}</span>
               </div>
             )}
             {mergedBookings.length === 0 ? (
@@ -504,29 +588,47 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
                 </p>
                 <p className="text-xs text-stone-500 max-w-xs mx-auto">
                   {language === 'es'
-                    ? 'Cuando los clientes realicen una reserva aparecerán aquí automáticamente.'
-                    : 'When families submit a booking, it will appear here automatically.'}
+                    ? 'Cuando las familias envíen una solicitud aparecerá aquí para que la confirmes tras WhatsApp y Bizum.'
+                    : 'When families submit a request it will appear here so you can confirm it after WhatsApp and Bizum.'}
                 </p>
               </div>
             ) : (
               mergedBookings.map((booking) => {
                 const assigned = assignedTimes[booking.id];
+                const isConfirmed = booking.status === 'confirmada';
+                const isBusy = updatingBookingId === booking.id;
                 return (
                   <div
                     key={booking.id}
-                    className="bg-white rounded-2xl p-4 border border-amber-300 shadow-xs space-y-2.5 text-xs text-stone-700 relative overflow-hidden"
+                    className={`bg-white rounded-2xl p-4 border shadow-xs space-y-2.5 text-xs text-stone-700 relative overflow-hidden ${
+                      isConfirmed ? 'border-emerald-400' : 'border-amber-300'
+                    }`}
                   >
-                    <div className="flex items-center justify-between pb-2 border-b border-stone-100">
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-stone-100 flex-wrap">
                       <span className="font-mono text-[#8A0F1A] font-bold text-xs">
                         {booking.code}
                       </span>
-                      <span className="text-[10px] bg-amber-50 text-amber-900 border border-amber-300 font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-amber-600" />
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 border ${
+                          isConfirmed
+                            ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                            : 'bg-amber-50 text-amber-900 border-amber-300'
+                        }`}
+                      >
+                        {isConfirmed ? (
+                          <CheckCircle className="w-3 h-3 text-emerald-600" />
+                        ) : (
+                          <Clock className="w-3 h-3 text-amber-600" />
+                        )}
                         {assigned
-                          ? `${language === 'es' ? 'Hora asignada:' : 'Assigned:'} ${assigned}`
+                          ? `${language === 'es' ? 'Hora:' : 'Time:'} ${assigned}`
+                          : isConfirmed
+                          ? language === 'es'
+                            ? 'Confirmada · WhatsApp + Bizum'
+                            : 'Confirmed · WhatsApp + Bizum'
                           : language === 'es'
-                          ? 'Solicitud · Pendiente de ruta'
-                          : 'Request · Route pending'}
+                          ? 'Solicitud · Pendiente WhatsApp/Bizum'
+                          : 'Request · Pending WhatsApp/Bizum'}
                       </span>
                     </div>
 
@@ -551,12 +653,16 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
                           <strong className="text-blue-900">{booking.timeSlot}</strong>
                         </span>
                       </p>
+                      <p className="text-stone-500 text-[11px] mt-0.5">
+                        {language === 'es' ? 'Tel / WhatsApp:' : 'Phone / WhatsApp:'}{' '}
+                        <strong className="font-mono text-stone-800">{booking.phone}</strong>
+                      </p>
                     </div>
 
                     <div className="bg-amber-50/70 p-2.5 rounded-xl text-[11px] text-amber-950 space-y-0.5 border border-amber-100">
                       <div className="flex justify-between items-center">
                         <span className="font-bold">{booking.packageName}</span>
-                        <span className="font-mono font-bold text-[#8A0F1A]">{booking.price}€</span>
+                        <span className="font-mono font-bold text-[#8A0F1A]">{booking.price}€ · Bizum</span>
                       </div>
                       <p className="text-stone-600 truncate">
                         {language === 'es' ? 'Niños:' : 'Children:'} {booking.kidsInfo}
@@ -568,21 +674,46 @@ export const MyBookingsDrawer: React.FC<MyBookingsDrawerProps> = ({
                       )}
                     </div>
 
-                    <div className="pt-1 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenVoucher(booking)}
-                        className="bg-amber-500 hover:bg-amber-600 text-red-950 font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition text-xs cursor-pointer shadow-xs"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        <span>{language === 'es' ? 'Ver Ficha' : 'View Voucher'}</span>
-                      </button>
+                    <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleToggleBookingStatus(booking)}
+                          className={`font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition text-[11px] cursor-pointer shadow-xs disabled:opacity-60 ${
+                            isConfirmed
+                              ? 'bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-300'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          }`}
+                        >
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          <span>
+                            {isConfirmed
+                              ? language === 'es'
+                                ? 'Volver a pendiente'
+                                : 'Mark pending'
+                              : language === 'es'
+                              ? 'Confirmar Bizum'
+                              : 'Confirm Bizum'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onOpenVoucher(booking)}
+                          className="bg-amber-500 hover:bg-amber-600 text-red-950 font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition text-[11px] cursor-pointer shadow-xs"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>{language === 'es' ? 'Ver Ficha' : 'View Voucher'}</span>
+                        </button>
+                      </div>
 
                       <button
                         type="button"
-                        onClick={() => onDeleteBooking(booking.id)}
-                        className="text-stone-400 hover:text-red-700 p-1.5 rounded-lg transition cursor-pointer"
-                        title={language === 'es' ? 'Eliminar solicitud local' : 'Remove local request'}
+                        disabled={isBusy}
+                        onClick={() => handleDeleteRecord(booking)}
+                        className="text-stone-400 hover:text-red-700 p-1.5 rounded-lg transition cursor-pointer disabled:opacity-50"
+                        title={language === 'es' ? 'Eliminar reserva' : 'Remove booking'}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

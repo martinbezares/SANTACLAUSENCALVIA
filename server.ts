@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
@@ -12,448 +13,95 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '50kb' }));
 app.use(express.urlencoded({ extended: true }));
 
-/**
- * Utility to sanitize environment variables and inputs (strips quotes, whitespace)
- */
-function cleanStr(val: unknown): string {
+function cleanStr(val: unknown, maxLen = 300): string {
   if (typeof val !== 'string') return '';
-  return val.replace(/^["']|["']$/g, '').trim();
+  return val.replace(/^["']|["']$/g, '').trim().slice(0, maxLen);
 }
 
-const STRIPE_SECRET_KEY = cleanStr(process.env.STRIPE_SECRET_KEY);
-const STRIPE_CHECKOUT_MODE = cleanStr(process.env.STRIPE_CHECKOUT_MODE).toLowerCase() || 'payment';
+const VALID_DATE_KEYS = new Set([
+  '2026-12-06',
+  '2026-12-20',
+  '2026-12-21',
+  '2026-12-22',
+  '2026-12-23',
+  '2026-12-24',
+]);
 
-// Direct Stripe Payment Links (live URLs used as backup if needed)
-const DEFAULT_STRIPE_PAYMENT_LINKS: Record<string, string> = {
-  'elfo-6dic': 'https://buy.stripe.com/3cIbJ0ckT43NeMrdFTeQM05',
-  'pkg-dec-6': 'https://buy.stripe.com/3cIbJ0ckT43NeMrdFTeQM05',
-  'date-6-dec': 'https://buy.stripe.com/3cIbJ0ckT43NeMrdFTeQM05',
-  '2026-12-06': 'https://buy.stripe.com/3cIbJ0ckT43NeMrdFTeQM05',
+const MAX_VISITS_PER_DAY = 7;
 
-  'santa-elfo-20-22': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-  'pkg-dec-20-22': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-  'date-20-dec': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-  'date-21-dec': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-  'date-22-dec': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-  '2026-12-20': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-  '2026-12-21': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-  '2026-12-22': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-
-  'santa-elfo-23': 'https://buy.stripe.com/eVqaEW70z0RBfQv1XbeQM01',
-  'pkg-dec-23': 'https://buy.stripe.com/eVqaEW70z0RBfQv1XbeQM01',
-  'date-23-dec': 'https://buy.stripe.com/eVqaEW70z0RBfQv1XbeQM01',
-  '2026-12-23': 'https://buy.stripe.com/eVqaEW70z0RBfQv1XbeQM01',
-
-  'santa-elfo-24': 'https://buy.stripe.com/28E7sK70zgQz8o3eJXeQM02',
-  'pkg-dec-24': 'https://buy.stripe.com/28E7sK70zgQz8o3eJXeQM02',
-  'date-24-dec': 'https://buy.stripe.com/28E7sK70zgQz8o3eJXeQM02',
-  '2026-12-24': 'https://buy.stripe.com/28E7sK70zgQz8o3eJXeQM02',
-};
-
-// Price IDs verified in user's Stripe Account (acct_1UUYs3ATdLCeEq1p)
-const STRIPE_PRICE_IDS: Record<string, string> = {
-  'elfo-6dic': cleanStr(process.env.STRIPE_PRICE_ID_DEC6) || 'price_1UUvbNATdLCeEq1pUOUQzBu0',
-  'pkg-dec-6': cleanStr(process.env.STRIPE_PRICE_ID_DEC6) || 'price_1UUvbNATdLCeEq1pUOUQzBu0',
-  'date-6-dec': cleanStr(process.env.STRIPE_PRICE_ID_DEC6) || 'price_1UUvbNATdLCeEq1pUOUQzBu0',
-  '2026-12-06': cleanStr(process.env.STRIPE_PRICE_ID_DEC6) || 'price_1UUvbNATdLCeEq1pUOUQzBu0',
-
-  'santa-elfo-20-22': cleanStr(process.env.STRIPE_PRICE_ID_DEC20_22) || 'price_1UUvbNATdLCeEq1pFqt3jgko',
-  'pkg-dec-20-22': cleanStr(process.env.STRIPE_PRICE_ID_DEC20_22) || 'price_1UUvbNATdLCeEq1pFqt3jgko',
-  'date-20-dec': cleanStr(process.env.STRIPE_PRICE_ID_DEC20_22) || 'price_1UUvbNATdLCeEq1pFqt3jgko',
-  'date-21-dec': cleanStr(process.env.STRIPE_PRICE_ID_DEC20_22) || 'price_1UUvbNATdLCeEq1pFqt3jgko',
-  'date-22-dec': cleanStr(process.env.STRIPE_PRICE_ID_DEC20_22) || 'price_1UUvbNATdLCeEq1pFqt3jgko',
-  '2026-12-20': cleanStr(process.env.STRIPE_PRICE_ID_DEC20_22) || 'price_1UUvbNATdLCeEq1pFqt3jgko',
-  '2026-12-21': cleanStr(process.env.STRIPE_PRICE_ID_DEC20_22) || 'price_1UUvbNATdLCeEq1pFqt3jgko',
-  '2026-12-22': cleanStr(process.env.STRIPE_PRICE_ID_DEC20_22) || 'price_1UUvbNATdLCeEq1pFqt3jgko',
-
-  'santa-elfo-23': cleanStr(process.env.STRIPE_PRICE_ID_DEC23) || 'price_1UUvbOATdLCeEq1pANdtkNef',
-  'pkg-dec-23': cleanStr(process.env.STRIPE_PRICE_ID_DEC23) || 'price_1UUvbOATdLCeEq1pANdtkNef',
-  'date-23-dec': cleanStr(process.env.STRIPE_PRICE_ID_DEC23) || 'price_1UUvbOATdLCeEq1pANdtkNef',
-  '2026-12-23': cleanStr(process.env.STRIPE_PRICE_ID_DEC23) || 'price_1UUvbOATdLCeEq1pANdtkNef',
-
-  'santa-elfo-24': cleanStr(process.env.STRIPE_PRICE_ID_DEC24) || 'price_1UUvbOATdLCeEq1pU8pAmf81',
-  'pkg-dec-24': cleanStr(process.env.STRIPE_PRICE_ID_DEC24) || 'price_1UUvbOATdLCeEq1pU8pAmf81',
-  'date-24-dec': cleanStr(process.env.STRIPE_PRICE_ID_DEC24) || 'price_1UUvbOATdLCeEq1pU8pAmf81',
-  '2026-12-24': cleanStr(process.env.STRIPE_PRICE_ID_DEC24) || 'price_1UUvbOATdLCeEq1pU8pAmf81',
-};
-
-/**
- * Helper to call Stripe Checkout Sessions API
- */
-async function createStripeSession({
-  secretKey,
-  priceId,
-  unitAmountInEur,
-  productName,
-  productDescription,
-  successUrl,
-  cancelUrl,
-  customerEmail,
-  locale = 'es',
-  metadata = {},
-  enableManagedPayments = false,
-}: {
-  secretKey: string;
-  priceId?: string;
-  unitAmountInEur?: number;
-  productName?: string;
-  productDescription?: string;
-  successUrl: string;
-  cancelUrl: string;
-  customerEmail?: string;
-  locale?: string;
-  metadata?: Record<string, string>;
-  enableManagedPayments?: boolean;
-}) {
-  const p = new URLSearchParams();
-  if (enableManagedPayments) {
-    p.append('managed_payments[enabled]', 'true');
-  }
-  p.append('mode', STRIPE_CHECKOUT_MODE === 'subscription' ? 'subscription' : 'payment');
-  p.append('locale', locale === 'en' ? 'en' : 'es');
-  p.append('success_url', successUrl);
-  p.append('cancel_url', cancelUrl);
-  p.append('line_items[0][quantity]', '1');
-
-  if (priceId) {
-    p.append('line_items[0][price]', priceId);
-  } else {
-    const cents = Math.round((Number(unitAmountInEur) || 79) * 100);
-    p.append('line_items[0][price_data][currency]', 'eur');
-    p.append('line_items[0][price_data][unit_amount]', String(cents));
-    p.append('line_items[0][price_data][product_data][name]', productName || 'Visita Papá Noel Calvià');
-    p.append('line_items[0][price_data][product_data][description]', productDescription || 'Visita a domicilio');
-  }
-
-  const isPlaceholderEmail =
-    !customerEmail ||
-    !customerEmail.includes('@') ||
-    customerEmail.includes('ejemplo.com') ||
-    customerEmail.includes('solicitud-stripe@cliente.com');
-
-  if (!isPlaceholderEmail) {
-    p.append('customer_email', customerEmail);
-  }
-
-  for (const [key, val] of Object.entries(metadata)) {
-    if (val) {
-      // Stripe metadata values are capped at 500 characters
-      p.append(`metadata[${key}]`, String(val).slice(0, 500));
-    }
-  }
-
-  const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${Buffer.from(`${secretKey}:`).toString('base64')}`,
-      'Stripe-Version': '2025-03-31.basil',
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: p.toString(),
-  });
-
-  const data = await response.json();
-  return { response, data };
+interface StoredBooking {
+  id: string;
+  code: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  dateKey: string;
+  dateLabel: string;
+  timeSlot: string;
+  preferredTimeWindow?: 'early_evening' | 'evening';
+  zone: string;
+  address: string;
+  kidsInfo: string;
+  notes?: string;
+  packageId: string;
+  packageName: string;
+  price: number;
+  createdAt: string;
+  isExpress?: boolean;
+  status: 'solicitud' | 'confirmada';
+  routeOrder?: number;
+  paymentMethod: string;
 }
 
-/**
- * POST /api/create-checkout-session
- */
-app.post('/api/create-checkout-session', async (req: Request, res: Response) => {
+// Static server-side persistence file (no user input in path)
+const DATA_DIR = path.resolve(__dirname, 'data');
+const BOOKINGS_FILE = path.resolve(DATA_DIR, 'bookings.json');
+
+function loadBookings(): StoredBooking[] {
   try {
-    const {
-      packageId,
-      bookingCode,
-      customerEmail,
-      customerName,
-      phone,
-      zone,
-      address,
-      kidsInfo,
-      notes,
-      timeSlot,
-      dateKey,
-      dayLabel,
-      amount,
-      locale,
-      priceId: requestedPriceId,
-    } = req.body;
-
-    const key = cleanStr(STRIPE_SECRET_KEY);
-    const fallbackUrl =
-      DEFAULT_STRIPE_PAYMENT_LINKS[packageId] ||
-      DEFAULT_STRIPE_PAYMENT_LINKS[dateKey] ||
-      DEFAULT_STRIPE_PAYMENT_LINKS['santa-elfo-20-22'];
-
-    if (!key || key.length < 10 || key.includes('{{')) {
-      return res.json({
-        url: fallbackUrl,
-        isFallback: true,
-        message: 'Stripe Secret Key not configured in environment',
-      });
-    }
-
-    const host = req.get('host') || 'localhost:3000';
-    const protocol = req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http';
-    const baseUrl = cleanStr(process.env.APP_URL) || `${protocol}://${host}`;
-
-    const successUrl = `${baseUrl}/?payment=success&code=${encodeURIComponent(bookingCode || 'SANTA')}&dateKey=${encodeURIComponent(dateKey || '')}&session_id={CHECKOUT_SESSION_ID}`;
-    const cancelUrl = `${baseUrl}/?payment=cancelled`;
-
-    // Resolve price ID by requested ID, or packageId, or dateKey
-    const targetPriceId =
-      cleanStr(requestedPriceId) ||
-      STRIPE_PRICE_IDS[packageId] ||
-      STRIPE_PRICE_IDS[dateKey] ||
-      'price_1UUvbNATdLCeEq1pFqt3jgko';
-
-    const meta = {
-      booking_code: cleanStr(bookingCode) || 'SANTA',
-      date_key: cleanStr(dateKey),
-      day_label: cleanStr(dayLabel),
-      package_id: cleanStr(packageId),
-      customer_name: cleanStr(customerName),
-      phone: cleanStr(phone),
-      zone: cleanStr(zone),
-      address: cleanStr(address),
-      kids_info: cleanStr(kidsInfo),
-      notes: cleanStr(notes),
-      time_slot: cleanStr(timeSlot),
-      amount_eur: String(Number(amount) || 79),
-    };
-
-    const useManagedPayments = cleanStr(process.env.STRIPE_MANAGED_PAYMENTS).toLowerCase() === 'true';
-
-    let { response, data } = await createStripeSession({
-      secretKey: key,
-      priceId: targetPriceId,
-      unitAmountInEur: amount,
-      productName: `Visita de Santa y su Elfo (${dayLabel || 'Calvià'})`,
-      productDescription: `Visita a domicilio en Calvià & Andratx. Reserva: ${bookingCode || ''}`,
-      successUrl,
-      cancelUrl,
-      customerEmail: cleanStr(customerEmail),
-      locale: cleanStr(locale) || 'es',
-      metadata: meta,
-      enableManagedPayments: useManagedPayments,
-    });
-
-    if (useManagedPayments && !response.ok && data.error?.message?.toLowerCase().includes('managed')) {
-      const retryResult = await createStripeSession({
-        secretKey: key,
-        priceId: targetPriceId,
-        unitAmountInEur: amount,
-        productName: `Visita de Santa y su Elfo (${dayLabel || 'Calvià'})`,
-        productDescription: `Visita a domicilio en Calvià & Andratx. Reserva: ${bookingCode || ''}`,
-        successUrl,
-        cancelUrl,
-        customerEmail: cleanStr(customerEmail),
-        locale: cleanStr(locale) || 'es',
-        metadata: meta,
-        enableManagedPayments: false,
-      });
-      response = retryResult.response;
-      data = retryResult.data;
-    }
-
-    if (!response.ok || !data.url) {
-      console.warn('Stripe checkout session creation failed, using verified fallback link:', data);
-      return res.json({
-        url: fallbackUrl,
-        isFallback: true,
-        stripeError: data.error?.message || 'Error creating checkout session',
-      });
-    }
-
-    return res.json({
-      url: data.url,
-      sessionId: data.id,
-      isFallback: false,
-      amountTotal: data.amount_total,
-      currency: data.currency,
-      status: 'success',
-    });
-  } catch (error: any) {
-    console.error('Error handling checkout session creation:', error);
-    const fallbackUrl =
-      DEFAULT_STRIPE_PAYMENT_LINKS[req.body?.packageId] ||
-      DEFAULT_STRIPE_PAYMENT_LINKS['santa-elfo-20-22'];
-    return res.json({
-      url: fallbackUrl,
-      isFallback: true,
-      error: error?.message,
-    });
+    if (!fs.existsSync(BOOKINGS_FILE)) return [];
+    const raw = fs.readFileSync(BOOKINGS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
-});
+}
 
-/**
- * Diagnostic & self-check endpoint
- * Tests all configured price IDs and Stripe connection
- */
-app.get('/api/check-stripe', async (_req: Request, res: Response) => {
-  const key = cleanStr(STRIPE_SECRET_KEY);
-  if (!key) {
-    return res.status(500).json({ error: 'STRIPE_SECRET_KEY not set' });
-  }
-
-  const testDates = [
-    { name: '6 de Diciembre (79€)', pkgId: 'elfo-6dic', priceId: 'price_1UUvbNATdLCeEq1pUOUQzBu0' },
-    { name: '20, 21, 22 de Diciembre (79€)', pkgId: 'santa-elfo-20-22', priceId: 'price_1UUvbNATdLCeEq1pFqt3jgko' },
-    { name: '23 de Diciembre (89€)', pkgId: 'santa-elfo-23', priceId: 'price_1UUvbOATdLCeEq1pANdtkNef' },
-    { name: '24 de Diciembre (109€)', pkgId: 'santa-elfo-24', priceId: 'price_1UUvbOATdLCeEq1pU8pAmf81' },
-  ];
-
-  const results = [];
-
-  for (const item of testDates) {
-    try {
-      const { response, data } = await createStripeSession({
-        secretKey: key,
-        priceId: item.priceId,
-        successUrl: 'https://example.com/success',
-        cancelUrl: 'https://example.com/cancel',
-        metadata: { diagnostic_check: 'true', package: item.pkgId },
-        enableManagedPayments: false,
-      });
-
-      results.push({
-        name: item.name,
-        priceId: item.priceId,
-        httpStatus: response.status,
-        success: response.ok && Boolean(data.url),
-        sessionId: data.id || null,
-        checkoutUrlPrefix: data.url ? data.url.slice(0, 45) + '...' : null,
-        error: data.error?.message || null,
-      });
-    } catch (err: any) {
-      results.push({
-        name: item.name,
-        priceId: item.priceId,
-        success: false,
-        error: err?.message,
-      });
-    }
-  }
-
-  const allPassed = results.every((r) => r.success);
-  return res.json({
-    status: allPassed ? 'all_passed' : 'some_failed',
-    timestamp: new Date().toISOString(),
-    account: 'PAPA NOEL EN CALVIA (acct_1UUYs3ATdLCeEq1p)',
-    stripeVersion: '2025-03-31.basil',
-    results,
-  });
-});
-
-// Cutoff timestamp to ignore test/fictitious sessions created prior to reset (2026-11-18T18:10:00Z)
-const QUOTA_RESET_EPOCH = Number(process.env.QUOTA_RESET_EPOCH) || 1795025400;
-
-/**
- * GET /api/booked-counts
- * Returns the real count of completed & paid bookings per date from Stripe (since QUOTA_RESET_EPOCH)
- */
-app.get('/api/booked-counts', async (_req: Request, res: Response) => {
-  const counts: Record<string, number> = {
-    '2026-12-06': 0,
-    '2026-12-20': 0,
-    '2026-12-21': 0,
-    '2026-12-22': 0,
-    '2026-12-23': 0,
-    '2026-12-24': 0,
-  };
-
-  const key = cleanStr(STRIPE_SECRET_KEY);
-  if (!key || key.length < 10 || key.includes('{{')) {
-    return res.json({ counts, source: 'default' });
-  }
-
+function saveBookings(list: StoredBooking[]): void {
   try {
-    const response = await fetch(
-      `https://api.stripe.com/v1/checkout/sessions?status=complete&limit=100&created[gte]=${QUOTA_RESET_EPOCH}`,
-      {
-        headers: {
-          Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}`,
-          'Stripe-Version': '2025-03-31.basil',
-        },
-      }
-    );
-    const data = await response.json();
-    if (response.ok && Array.isArray(data.data)) {
-      for (const sess of data.data) {
-        if (sess.payment_status === 'paid' && sess.metadata?.date_key && sess.metadata.date_key in counts) {
-          counts[sess.metadata.date_key] += 1;
-        }
-      }
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    return res.json({ counts, source: 'stripe' });
+    fs.writeFileSync(BOOKINGS_FILE, JSON.stringify(list, null, 2), 'utf8');
   } catch (err) {
-    console.warn('Could not fetch Stripe booked counts, returning 0s:', err);
-    return res.json({ counts, source: 'fallback' });
+    console.error('Error saving bookings:', err);
   }
-});
-
-/**
- * GET /api/checkout-session/:sessionId
- * Retrieves verified Stripe session details when customer returns to the website after paying
- */
-app.get('/api/checkout-session/:sessionId', async (req: Request, res: Response) => {
-  const sessionId = cleanStr(req.params.sessionId);
-  const key = cleanStr(STRIPE_SECRET_KEY);
-
-  if (!sessionId || !sessionId.startsWith('cs_') || !key || key.length < 10) {
-    return res.status(400).json({ error: 'Invalid session ID or Stripe not configured' });
-  }
-
-  try {
-    const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}`,
-        'Stripe-Version': '2025-03-31.basil',
-      },
-    });
-    const sess = await response.json();
-    if (!response.ok) {
-      return res.status(response.status).json({ error: sess.error?.message || 'Session not found' });
-    }
-
-    return res.json({
-      id: sess.id,
-      paymentStatus: sess.payment_status,
-      status: sess.status,
-      amountTotal: sess.amount_total ? Math.round(sess.amount_total / 100) : null,
-      currency: sess.currency,
-      customerDetails: sess.customer_details || null,
-      metadata: sess.metadata || {},
-    });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Error retrieving Stripe session' });
-  }
-});
+}
 
 // --- Server-Side Access Gate for Reservations Panel ---
-const TOKEN_SIGNING_SECRET = cleanStr(process.env.SESSION_SECRET) || crypto.randomBytes(32).toString('hex');
+const TOKEN_SIGNING_SECRET = cleanStr(process.env.SESSION_SECRET, 256) || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 // Optional first-run fallback hash in memory only if BOOKINGS_ACCESS_CODE is unset in env
 let claimedFallbackHash: { salt: string; hash: string } | null = null;
 
-// Simple in-memory sliding-window rate limiter for passcode attempts (max 15 attempts / 10 min per IP)
+// Simple in-memory sliding-window rate limiters
 const verifyAttempts = new Map<string, number[]>();
-const MAX_VERIFY_ATTEMPTS = 15;
-const VERIFY_WINDOW_MS = 10 * 60 * 1000;
+const submitAttempts = new Map<string, number[]>();
 
-function checkVerifyRateLimit(ip: string): boolean {
+function checkRateLimit(bucket: Map<string, number[]>, ip: string, maxReq: number, windowMs: number): boolean {
   const now = Date.now();
-  const prev = (verifyAttempts.get(ip) || []).filter((ts) => now - ts < VERIFY_WINDOW_MS);
-  if (prev.length >= MAX_VERIFY_ATTEMPTS) {
-    verifyAttempts.set(ip, prev);
+  const prev = (bucket.get(ip) || []).filter((ts) => now - ts < windowMs);
+  if (prev.length >= maxReq) {
+    bucket.set(ip, prev);
     return false;
   }
   prev.push(now);
-  verifyAttempts.set(ip, prev);
+  bucket.set(ip, prev);
   return true;
 }
 
@@ -462,12 +110,13 @@ function sha256Buf(str: string): Buffer {
 }
 
 function verifyAccessCode(submitted: string): boolean {
-  const envCode = cleanStr(process.env.BOOKINGS_ACCESS_CODE);
+  const normalizedSubmitted = submitted.trim().toLowerCase();
+  const envCode = cleanStr(process.env.BOOKINGS_ACCESS_CODE, 128).toLowerCase();
   if (envCode) {
-    return crypto.timingSafeEqual(sha256Buf(submitted), sha256Buf(envCode));
+    return crypto.timingSafeEqual(sha256Buf(normalizedSubmitted), sha256Buf(envCode));
   }
   if (claimedFallbackHash) {
-    const derived = crypto.scryptSync(submitted, claimedFallbackHash.salt, 64);
+    const derived = crypto.scryptSync(normalizedSubmitted, claimedFallbackHash.salt, 64);
     const stored = Buffer.from(claimedFallbackHash.hash, 'hex');
     if (derived.length !== stored.length) return false;
     return crypto.timingSafeEqual(derived, stored);
@@ -504,15 +153,113 @@ function verifyAccessToken(token: string): boolean {
   }
 }
 
+function requireAdminToken(req: Request, res: Response): boolean {
+  const authHeader = req.get('authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!verifyAccessToken(token)) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return false;
+  }
+  return true;
+}
+
+function computeConfirmedCounts(list: StoredBooking[]): Record<string, number> {
+  const counts: Record<string, number> = {
+    '2026-12-06': 0,
+    '2026-12-20': 0,
+    '2026-12-21': 0,
+    '2026-12-22': 0,
+    '2026-12-23': 0,
+    '2026-12-24': 0,
+  };
+  for (const b of list) {
+    if (b.status === 'confirmada' && b.dateKey in counts) {
+      counts[b.dateKey] += 1;
+    }
+  }
+  return counts;
+}
+
+/**
+ * GET /api/booked-counts
+ * Returns confirmed booking counts per visit date (max 7 visits per day)
+ */
+app.get('/api/booked-counts', (_req: Request, res: Response) => {
+  const counts = computeConfirmedCounts(loadBookings());
+  return res.json({ counts, source: 'server' });
+});
+
+/**
+ * POST /api/bookings
+ * Records a new customer booking request (status: 'solicitud' until confirmed via WhatsApp & paid via Bizum)
+ */
+app.post('/api/bookings', (req: Request, res: Response) => {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkRateLimit(submitAttempts, clientIp, 20, 10 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Demasiadas solicitudes. Inténtalo en unos minutos.' });
+  }
+
+  const body = req.body || {};
+  const dateKey = cleanStr(body.dateKey, 20);
+  const fullName = cleanStr(body.fullName, 120);
+  const phone = cleanStr(body.phone, 40);
+  const email = cleanStr(body.email, 120);
+  const zone = cleanStr(body.zone, 120);
+  const address = cleanStr(body.address, 250);
+  const kidsInfo = cleanStr(body.kidsInfo, 250);
+
+  if (!VALID_DATE_KEYS.has(dateKey) || !fullName || !phone || !address || !kidsInfo) {
+    return res.status(400).json({ error: 'Faltan datos obligatorios para registrar la solicitud.' });
+  }
+
+  const bookings = loadBookings();
+  const counts = computeConfirmedCounts(bookings);
+  if ((counts[dateKey] || 0) >= MAX_VISITS_PER_DAY) {
+    return res.status(409).json({ error: 'Agenda llena para esta fecha.' });
+  }
+
+  const preferredTimeWindow =
+    body.preferredTimeWindow === 'evening' ? 'evening' : 'early_evening';
+
+  const newBooking: StoredBooking = {
+    id: cleanStr(body.id, 64) || `req_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    code: cleanStr(body.code, 40) || `SANTA-REQ-#${Math.floor(100 + Math.random() * 900)}`,
+    fullName,
+    phone,
+    email,
+    dateKey,
+    dateLabel: cleanStr(body.dateLabel, 160) || dateKey,
+    timeSlot: cleanStr(body.timeSlot, 120) || '17:00–19:00',
+    preferredTimeWindow,
+    zone: zone || 'Calvià',
+    address,
+    kidsInfo,
+    notes: cleanStr(body.notes, 500),
+    packageId: cleanStr(body.packageId, 60) || 'santa-elfo-20-22',
+    packageName: cleanStr(body.packageName, 120) || 'Visita Mágica de Santa y su Elfo',
+    price: Number(body.price) || 79,
+    createdAt: new Date().toISOString(),
+    isExpress: false,
+    status: 'solicitud',
+    routeOrder: typeof body.routeOrder === 'number' ? body.routeOrder : 99,
+    paymentMethod: 'Bizum (+34 661 532 237) · Tras confirmar por WhatsApp',
+  };
+
+  bookings.unshift(newBooking);
+  saveBookings(bookings);
+
+  return res.status(201).json({ ok: true, id: newBooking.id, code: newBooking.code });
+});
+
 app.get('/api/bookings-access/status', (_req: Request, res: Response) => {
-  const envConfigured = Boolean(cleanStr(process.env.BOOKINGS_ACCESS_CODE));
+  const envConfigured = Boolean(cleanStr(process.env.BOOKINGS_ACCESS_CODE, 128));
   res.json({
     configured: envConfigured || Boolean(claimedFallbackHash),
   });
 });
 
 app.post('/api/bookings-access/setup', (req: Request, res: Response) => {
-  if (cleanStr(process.env.BOOKINGS_ACCESS_CODE) || claimedFallbackHash) {
+  if (cleanStr(process.env.BOOKINGS_ACCESS_CODE, 128) || claimedFallbackHash) {
     return res.status(403).json({ error: 'Access code is already configured.' });
   }
   const newCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
@@ -520,14 +267,14 @@ app.post('/api/bookings-access/setup', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Code must be between 4 and 64 characters.' });
   }
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(newCode, salt, 64).toString('hex');
+  const hash = crypto.scryptSync(newCode.toLowerCase(), salt, 64).toString('hex');
   claimedFallbackHash = { salt, hash };
   return res.json({ ok: true, token: issueAccessToken() });
 });
 
 app.post('/api/bookings-access/verify', (req: Request, res: Response) => {
   const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-  if (!checkVerifyRateLimit(clientIp)) {
+  if (!checkRateLimit(verifyAttempts, clientIp, 15, 10 * 60 * 1000)) {
     return res.status(429).json({ ok: false, error: 'Demasiados intentos. Inténtalo en unos minutos.' });
   }
 
@@ -543,78 +290,48 @@ app.post('/api/bookings-access/verify', (req: Request, res: Response) => {
   return res.json({ ok: true, token: issueAccessToken() });
 });
 
-app.get('/api/bookings-access/records', async (req: Request, res: Response) => {
-  const authHeader = req.get('authorization') || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!verifyAccessToken(token)) {
-    return res.status(401).json({ error: 'Unauthorized' });
+app.get('/api/bookings-access/records', (req: Request, res: Response) => {
+  if (!requireAdminToken(req, res)) return;
+  const bookings = loadBookings();
+  return res.json({ bookings, counts: computeConfirmedCounts(bookings) });
+});
+
+app.patch('/api/bookings-access/records/:id', (req: Request, res: Response) => {
+  if (!requireAdminToken(req, res)) return;
+  const targetId = cleanStr(req.params.id, 80);
+  const nextStatus = req.body?.status === 'confirmada' ? 'confirmada' : 'solicitud';
+
+  const bookings = loadBookings();
+  const idx = bookings.findIndex((b) => b.id === targetId || b.code === targetId);
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Reserva no encontrada.' });
   }
 
-  const key = cleanStr(STRIPE_SECRET_KEY);
-  if (!key || key.length < 10 || key.includes('{{')) {
-    return res.json({ bookings: [] });
-  }
+  bookings[idx] = {
+    ...bookings[idx],
+    status: nextStatus,
+  };
+  saveBookings(bookings);
 
-  try {
-    const response = await fetch(
-      `https://api.stripe.com/v1/checkout/sessions?status=complete&limit=100&created[gte]=${QUOTA_RESET_EPOCH}`,
-      {
-        headers: {
-          Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}`,
-          'Stripe-Version': '2025-03-31.basil',
-        },
-      }
-    );
-    const data = await response.json();
-    const bookings = [];
-    if (response.ok && Array.isArray(data.data)) {
-      for (const sess of data.data) {
-        if (sess.payment_status !== 'paid') continue;
-        const meta = sess.metadata || {};
-        const cust = sess.customer_details || {};
-        bookings.push({
-          id: `stripe_${sess.id}`,
-          code: meta.booking_code || `STRIPE-${String(sess.id).slice(-6).toUpperCase()}`,
-          fullName: meta.customer_name || cust.name || 'Familia Calvià',
-          phone: meta.phone || cust.phone || '+34 661 532 237',
-          email: cust.email || '',
-          dateKey: meta.date_key || '2026-12-20',
-          dateLabel: meta.day_label ? `${meta.day_label} · Visita Mágica de Santa y su Elfo` : 'Visita Mágica de Santa y su Elfo',
-          timeSlot: meta.time_slot || 'Franja seleccionada',
-          preferredTimeWindow: 'early_evening',
-          zone: meta.zone || cust.address?.city || 'Calvià',
-          address:
-            meta.address ||
-            [cust.address?.line1, cust.address?.line2, cust.address?.postal_code, cust.address?.city]
-              .filter(Boolean)
-              .join(', ') ||
-            'Confirmar por WhatsApp',
-          kidsInfo: meta.kids_info || 'Niños inscritos',
-          notes: meta.notes || 'Pago confirmado en Stripe',
-          packageId: meta.package_id || 'santa-elfo-20-22',
-          packageName: 'Visita Mágica de Santa y su Elfo',
-          price: sess.amount_total ? Math.round(sess.amount_total / 100) : Number(meta.amount_eur) || 79,
-          createdAt: sess.created ? new Date(sess.created * 1000).toISOString() : new Date().toISOString(),
-          isExpress: false,
-          status: 'confirmada',
-          routeOrder: 50,
-          paymentMethod: 'Stripe (Pagado)',
-        });
-      }
-    }
-    return res.json({ bookings });
-  } catch (err) {
-    console.warn('Error fetching protected Stripe bookings:', err);
-    return res.json({ bookings: [] });
-  }
+  return res.json({
+    ok: true,
+    booking: bookings[idx],
+    counts: computeConfirmedCounts(bookings),
+  });
+});
+
+app.delete('/api/bookings-access/records/:id', (req: Request, res: Response) => {
+  if (!requireAdminToken(req, res)) return;
+  const targetId = cleanStr(req.params.id, 80);
+  const bookings = loadBookings();
+  const next = bookings.filter((b) => b.id !== targetId && b.code !== targetId);
+  saveBookings(next);
+  return res.json({ ok: true, counts: computeConfirmedCounts(next) });
 });
 
 // Health check endpoint
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({
-    status: 'ok',
-    stripeConfigured: Boolean(STRIPE_SECRET_KEY && !STRIPE_SECRET_KEY.includes('{{')),
-  });
+  res.json({ status: 'ok', paymentMethod: 'bizum_after_whatsapp' });
 });
 
 async function startServer() {

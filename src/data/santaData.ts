@@ -294,13 +294,6 @@ export const saveStoredDayBookedCounts = (counts: Record<string, number>): void 
   }
 };
 
-export const STRIPE_CHECKOUT_URLS = {
-  'elfo-6dic': 'https://buy.stripe.com/3cIbJ0ckT43NeMrdFTeQM05',
-  'santa-elfo-20-22': 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
-  'santa-elfo-23': 'https://buy.stripe.com/eVqaEW70z0RBfQv1XbeQM01',
-  'santa-elfo-24': 'https://buy.stripe.com/28E7sK70zgQz8o3eJXeQM02',
-} as const;
-
 export const VISIT_DATE_CHOICES = [
   {
     id: 'date-6-dec',
@@ -312,7 +305,6 @@ export const VISIT_DATE_CHOICES = [
     descEs: 'Visita de Santa y su Elfo (79€)',
     descEn: 'Santa & his Elf Visit (79€)',
     cutoffTime: '21:30',
-    stripeCheckoutUrl: 'https://buy.stripe.com/3cIbJ0ckT43NeMrdFTeQM05',
   },
   {
     id: 'date-20-dec',
@@ -324,7 +316,6 @@ export const VISIT_DATE_CHOICES = [
     descEs: 'Visita de Santa y su Elfo (79€)',
     descEn: 'Santa & his Elf Visit (79€)',
     cutoffTime: '21:30',
-    stripeCheckoutUrl: 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
   },
   {
     id: 'date-21-dec',
@@ -336,7 +327,6 @@ export const VISIT_DATE_CHOICES = [
     descEs: 'Visita de Santa y su Elfo (79€)',
     descEn: 'Santa & his Elf Visit (79€)',
     cutoffTime: '21:30',
-    stripeCheckoutUrl: 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
   },
   {
     id: 'date-22-dec',
@@ -348,7 +338,6 @@ export const VISIT_DATE_CHOICES = [
     descEs: 'Visita de Santa y su Elfo (79€)',
     descEn: 'Santa & his Elf Visit (79€)',
     cutoffTime: '21:30',
-    stripeCheckoutUrl: 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
   },
   {
     id: 'date-23-dec',
@@ -360,7 +349,6 @@ export const VISIT_DATE_CHOICES = [
     descEs: 'Visita de Santa y su Elfo (89€)',
     descEn: 'Santa & his Elf Visit (89€)',
     cutoffTime: '21:30',
-    stripeCheckoutUrl: 'https://buy.stripe.com/eVqaEW70z0RBfQv1XbeQM01',
   },
   {
     id: 'date-24-dec',
@@ -373,7 +361,6 @@ export const VISIT_DATE_CHOICES = [
     descEn: 'Santa & his Elf Visit (109€ · Only until 19:00)',
     cutoffTime: '19:00',
     is24Dec: true,
-    stripeCheckoutUrl: 'https://buy.stripe.com/28E7sK70zgQz8o3eJXeQM02',
   },
 ];
 
@@ -392,7 +379,6 @@ export const PACKAGES: PackageTier[] = [
     price: 79,
     cast: 'Santa Claus + su Elfo Ayudante',
     castEn: 'Santa Claus + his Official Elf',
-    stripeCheckoutUrl: 'https://buy.stripe.com/3cIbJ0ckT43NeMrdFTeQM05',
     features: [
       'Visita especial de Santa Claus acompañado de su fiel Elfo a su hogar',
       'Máximo 3 niños por visita (atención cercana y personalizada)',
@@ -426,7 +412,6 @@ export const PACKAGES: PackageTier[] = [
     price: 79,
     cast: 'Santa Claus + su Elfo Ayudante',
     castEn: 'Santa Claus + his Official Elf',
-    stripeCheckoutUrl: 'https://buy.stripe.com/4gMaEWckTcAjbAfcBPeQM06',
     features: [
       'Llegada triunfal de Santa Claus acompañado de su fiel Elfo',
       'Máximo 3 niños por visita (lectura dedicada para cada uno)',
@@ -460,7 +445,6 @@ export const PACKAGES: PackageTier[] = [
     price: 89,
     cast: 'Santa Claus + su Elfo Ayudante',
     castEn: 'Santa Claus + his Official Elf',
-    stripeCheckoutUrl: 'https://buy.stripe.com/eVqaEW70z0RBfQv1XbeQM01',
     features: [
       'Llegada especial en la víspera de Nochebuena',
       'Máximo 3 niños por visita (atención exclusiva e íntima)',
@@ -497,7 +481,6 @@ export const PACKAGES: PackageTier[] = [
     popular: true,
     cast: 'Santa Claus + su Elfo Ayudante',
     castEn: 'Santa Claus + his Official Elf',
-    stripeCheckoutUrl: 'https://buy.stripe.com/28E7sK70zgQz8o3eJXeQM02',
     features: [
       'La máxima magia en el día más esperado del año: 24 de Diciembre',
       'Máximo 3 niños por visita (atención individualizada sin prisas)',
@@ -579,8 +562,8 @@ export const FAQS: FaqItem[] = [
   {
     question: '¿Qué métodos de pago están habilitados?',
     questionEn: 'Which payment methods are enabled?',
-    answer: 'Puedes abonar tu visita de dos formas cómodas y seguras: online mediante la pasarela oficial de Stripe (Tarjeta de crédito/débito, Google Pay y Apple Pay) o mediante Bizum directo al teléfono de la web (+34 661 532 237) indicando tu código de reserva o nombre de familia en el concepto.',
-    answerEn: 'You can pay for your visit in two convenient, secure ways: online through our official Stripe checkout (credit/debit card, Google Pay, and Apple Pay) or via Bizum to the phone number listed on our website (+34 661 532 237), including your booking code or family name in the payment reference.',
+    answer: 'El único método de pago habilitado es Bizum al teléfono de la web (+34 661 532 237). Primero debes enviar tu solicitud en el formulario y confirmarla por WhatsApp; una vez te confirmemos la disponibilidad y tu visita por WhatsApp, podrás realizar el pago mediante Bizum indicando tu código de reserva o nombre de familia.',
+    answerEn: 'The only accepted payment method is Bizum to the phone number listed on our website (+34 661 532 237). First submit your request in the booking form and confirm it via WhatsApp; once we confirm availability and your visit via WhatsApp, you can send the Bizum payment including your booking code or family name.',
   },
 ];
 

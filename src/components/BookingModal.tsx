@@ -4,52 +4,22 @@ import {
   Calendar,
   Check,
   ShieldCheck,
-  MapPin,
   Clock,
   Send,
   FileText,
   MessageCircle,
   Compass,
-  Car,
-  Info,
   Loader2,
-  ExternalLink,
   AlertTriangle,
   Lock,
   Smartphone,
   Copy,
 } from 'lucide-react';
-
-const GooglePayIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5 shrink-0' }) => (
-  <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-    <path
-      fill="#4285F4"
-      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.34 24 12 24z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.14-1.55.38-2.27V6.58H1.25C.45 8.18 0 10.02 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-    />
-  </svg>
-);
 import {
   CALVIA_ZONES,
   PACKAGES,
   VISIT_DATE_CHOICES,
-  CALCULATED_SCHEDULE_SLOTS,
-  VISIT_DURATION_MIN,
-  TRAVEL_BUFFER_MIN,
-  SLOT_CYCLE_MIN,
   TIME_WINDOW_OPTIONS,
-  STRIPE_CHECKOUT_URLS,
   MAX_VISITS_PER_DAY,
   getStoredDayBookedCounts,
   saveStoredDayBookedCounts,
@@ -105,8 +75,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [specialGiftNotes, setSpecialGiftNotes] = useState(initialNotes || '');
 
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
-  const [isProcessingGPay, setIsProcessingGPay] = useState(false);
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'stripe' | 'bizum'>('stripe');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [copiedBizum, setCopiedBizum] = useState(false);
 
   // Quotas state: max 7 visits per day across Calvià
@@ -146,7 +116,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
   }, [initialKids]);
 
-  // Sync live booked counts from Stripe whenever the modal opens
+  // Sync live confirmed booked counts from server whenever the modal opens
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
@@ -193,11 +163,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     return language === 'es' ? opt.labelEs : opt.labelEn;
   };
 
-  const currentStripeUrl =
-    (selectedDateChoice as any).stripeCheckoutUrl ||
-    STRIPE_CHECKOUT_URLS[currentPkg.id as keyof typeof STRIPE_CHECKOUT_URLS] ||
-    'https://buy.stripe.com/3cIbJ0ckT43NeMrdFTeQM05';
-
   const handleCopyBizumPhone = () => {
     try {
       navigator.clipboard.writeText(BIZUM_PHONE_RAW);
@@ -208,10 +173,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
   };
 
-  const handleCheckout = async (paymentChoice: 'stripe' | 'bizum') => {
-    if (isCurrentDateFull) {
+  const handleFormSubmission = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isCurrentDateFull || isSubmitting) {
       return;
     }
+
+    setSubmitError(null);
+    setIsSubmitting(true);
     playSoftSparkleSound();
 
     const randomNum = Math.floor(100 + Math.random() * 900);
@@ -221,7 +190,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     const dayLabel = language === 'es' ? selectedDateChoice.dayLabelEs : selectedDateChoice.dayLabelEn;
 
     const realCustomerEmail = email.trim();
-    const isBizum = paymentChoice === 'bizum';
 
     const newBooking: Booking = {
       id: `req_${Date.now()}`,
@@ -238,13 +206,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       kidsInfo: kidsInfo.trim(),
       notes:
         specialGiftNotes.trim() ||
-        (isBizum
-          ? language === 'es'
-            ? `Pago mediante Bizum al ${BIZUM_PHONE_DISPLAY}`
-            : `Payment via Bizum to ${BIZUM_PHONE_DISPLAY}`
-          : language === 'es'
-          ? 'Pago tramitado mediante Stripe (Tarjeta / G-Pay)'
-          : 'Payment processed via Stripe (Card / G-Pay)'),
+        (language === 'es'
+          ? `Pago por Bizum al ${BIZUM_PHONE_DISPLAY} una vez confirmada la reserva por WhatsApp`
+          : `Bizum payment to ${BIZUM_PHONE_DISPLAY} once the booking is confirmed via WhatsApp`),
       packageId: currentPkg.id,
       packageName: currentPkgName,
       price: selectedDateChoice.price,
@@ -252,79 +216,56 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       isExpress: false,
       status: 'solicitud',
       routeOrder: zoneObj?.routeOrder || 99,
-      paymentMethod: isBizum ? `Bizum (${BIZUM_PHONE_DISPLAY})` : 'Stripe (Tarjeta / G-Pay)',
+      paymentMethod: `Bizum (${BIZUM_PHONE_DISPLAY}) · Tras confirmar por WhatsApp`,
     };
 
-    setConfirmedBooking(newBooking);
-    onBookingSuccess(newBooking);
-
-    // If Bizum is selected, keep user on confirmation screen with Bizum instructions & printable voucher
-    if (isBizum) {
-      return;
-    }
-
-    setIsProcessingGPay(true);
-
-    // Activar pago llamando al endpoint del backend /api/create-checkout-session
-    let redirectUrl = currentStripeUrl;
-
     try {
-      const response = await fetch('/api/create-checkout-session', {
+      const response = await fetch('/api/bookings', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          packageId: currentPkg.id,
-          bookingCode: code,
-          customerEmail: realCustomerEmail || undefined,
-          customerName: newBooking.fullName,
-          phone: newBooking.phone,
-          zone: newBooking.zone,
-          address: newBooking.address,
-          kidsInfo: newBooking.kidsInfo,
-          notes: newBooking.notes,
-          timeSlot: newBooking.timeSlot,
-          dateKey: selectedDateChoice.dateKey,
-          dayLabel,
-          amount: selectedDateChoice.price,
-          locale: language === 'es' ? 'es' : 'en',
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newBooking),
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data && data.url) {
-          redirectUrl = data.url;
+      if (response.status === 409) {
+        setSubmitError(
+          language === 'es'
+            ? 'Esta fecha acaba de completar su cupo máximo de 7 visitas. Por favor, elige otro día disponible.'
+            : 'This date has just reached its 7-visit maximum. Please select another available day.'
+        );
+        // Refresh live counts
+        fetch('/api/booked-counts')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d?.counts) {
+              setDailyQuotas(d.counts);
+              saveStoredDayBookedCounts(d.counts);
+            }
+          })
+          .catch(() => {});
+        setIsSubmitting(false);
+        return;
+      }
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => null);
+        if (errData?.error) {
+          setSubmitError(errData.error);
+          setIsSubmitting(false);
+          return;
         }
       }
-    } catch (err) {
-      console.warn('API checkout session failed, falling back to direct Stripe URL:', err);
+    } catch {
+      // If server request fails temporarily, still preserve local booking and let family confirm on WhatsApp
     }
 
-    setIsProcessingGPay(false);
-
-    // Redirigir a la pasarela de Stripe (sesión de Checkout o enlace directo verificado)
-    if (typeof window !== 'undefined') {
-      if (window.top && window.top !== window) {
-        try {
-          window.top.location.href = redirectUrl;
-        } catch {
-          window.location.href = redirectUrl;
-        }
-      } else {
-        window.location.href = redirectUrl;
-      }
-    }
-  };
-
-  const handleFormSubmission = (e: React.FormEvent) => {
-    e.preventDefault();
-    handleCheckout(selectedPaymentMethod);
+    setIsSubmitting(false);
+    setConfirmedBooking(newBooking);
+    onBookingSuccess(newBooking);
   };
 
   const resetAndClose = () => {
     setConfirmedBooking(null);
+    setSubmitError(null);
     onClose();
   };
 
@@ -337,8 +278,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     );
     const details = encodeURIComponent(
       language === 'es'
-        ? `🎅 Solicitud de Visita de Santa y su Elfo\nCódigo: ${booking.code}\nFecha: ${booking.dateLabel}\nFranja: ${booking.timeSlot}\nDestino: ${booking.address}, ${booking.zone}\n\n${t.timeNoticeImportant}\n${t.timeNoticeRouteDetail}`
-        : `🎅 Santa & his Elf Visit Request\nCode: ${booking.code}\nDate: ${booking.dateLabel}\nPreferred slot: ${booking.timeSlot}\nDestination: ${booking.address}, ${booking.zone}\n\n${t.timeNoticeImportant}\n${t.timeNoticeRouteDetail}`
+        ? `🎅 Solicitud de Visita de Santa y su Elfo\nCódigo: ${booking.code}\nFecha: ${booking.dateLabel}\nFranja: ${booking.timeSlot}\nDestino: ${booking.address}, ${booking.zone}\nPago: Bizum al ${BIZUM_PHONE_DISPLAY} solo tras confirmar por WhatsApp\n\n${t.timeNoticeImportant}\n${t.timeNoticeRouteDetail}`
+        : `🎅 Santa & his Elf Visit Request\nCode: ${booking.code}\nDate: ${booking.dateLabel}\nPreferred slot: ${booking.timeSlot}\nDestination: ${booking.address}, ${booking.zone}\nPayment: Bizum to ${BIZUM_PHONE_DISPLAY} only after WhatsApp confirmation\n\n${t.timeNoticeImportant}\n${t.timeNoticeRouteDetail}`
     );
     const location = encodeURIComponent(`${booking.address}, ${booking.zone}, Mallorca`);
     return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&details=${details}&location=${location}`;
@@ -346,11 +287,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   // WhatsApp confirmation text
   const getWhatsAppConfirmUrl = (booking: Booking) => {
-    const payLabel = booking.paymentMethod || 'Stripe (Tarjeta / G-Pay)';
     const msg = encodeURIComponent(
       language === 'es'
-        ? `¡Hola! 🎅 Acabo de enviar mi SOLICITUD DE VISITA DE SANTA Y SU ELFO:\n• Código: ${booking.code}\n• Familia: ${booking.fullName}\n• Día: ${booking.dateLabel}\n• ${booking.timeSlot}\n• Zona / Dirección: ${booking.zone} (${booking.address})\n• Tarifa: ${booking.price}€ (desplazamiento incluido)\n• Método de Pago: ${payLabel}\n• Niños: ${booking.kidsInfo}\n\n*${t.timeNoticeImportant}*\n${t.timeNoticeRouteDetail}\n\n¡Muchas gracias!`
-        : `Hello! 🎅 I have submitted my SANTA & HIS ELF VISIT REQUEST:\n• Code: ${booking.code}\n• Family: ${booking.fullName}\n• Date: ${booking.dateLabel}\n• ${booking.timeSlot}\n• Zone / Address: ${booking.zone} (${booking.address})\n• Price: ${booking.price}€ (travel included)\n• Payment Method: ${payLabel}\n• Children: ${booking.kidsInfo}\n\n*${t.timeNoticeImportant}*\n${t.timeNoticeRouteDetail}\n\nThank you!`
+        ? `¡Hola! 🎅 Quiero CONFIRMAR mi SOLICITUD DE VISITA DE SANTA Y SU ELFO:\n• Código: ${booking.code}\n• Familia: ${booking.fullName}\n• Teléfono: ${booking.phone}\n• Día: ${booking.dateLabel}\n• ${booking.timeSlot}\n• Zona / Dirección: ${booking.zone} (${booking.address})\n• Tarifa: ${booking.price}€ (desplazamiento incluido)\n• Niños: ${booking.kidsInfo}\n• Forma de pago: Bizum al ${BIZUM_PHONE_DISPLAY} (en cuanto me confirméis la reserva por aquí)\n\n*${t.timeNoticeImportant}*\n${t.timeNoticeRouteDetail}\n\n¡Muchas gracias!`
+        : `Hello! 🎅 I would like to CONFIRM my SANTA & HIS ELF VISIT REQUEST:\n• Code: ${booking.code}\n• Family: ${booking.fullName}\n• Phone: ${booking.phone}\n• Date: ${booking.dateLabel}\n• ${booking.timeSlot}\n• Zone / Address: ${booking.zone} (${booking.address})\n• Price: ${booking.price}€ (travel included)\n• Children: ${booking.kidsInfo}\n• Payment: Bizum to ${BIZUM_PHONE_DISPLAY} (as soon as you confirm my slot on WhatsApp)\n\n*${t.timeNoticeImportant}*\n${t.timeNoticeRouteDetail}\n\nThank you!`
     );
     return `https://wa.me/34661532237?text=${msg}`;
   };
@@ -817,109 +757,63 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 </span>
               </div>
 
-              {/* Payment Method Selector: Stripe (Card/G-Pay) OR Bizum */}
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-stone-800">
-                  {language === 'es' ? 'Elige tu forma de pago:' : 'Choose your payment method:'}
-                </label>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {/* Option 1: Stripe */}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPaymentMethod('stripe')}
-                    className={`p-3 rounded-xl border-2 text-left transition cursor-pointer flex flex-col justify-between gap-1.5 ${
-                      selectedPaymentMethod === 'stripe'
-                        ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-400/30 shadow-xs'
-                        : 'bg-white border-stone-200 hover:border-stone-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <GooglePayIcon className="w-4 h-4 shrink-0" />
-                        <span className="font-bold text-xs text-stone-900 font-cinzel">
-                          {language === 'es' ? 'Stripe / Tarjeta' : 'Stripe / Card'}
-                        </span>
-                      </div>
-                      {selectedPaymentMethod === 'stripe' && (
-                        <span className="w-4 h-4 rounded-full bg-amber-600 text-white flex items-center justify-center shrink-0">
-                          <Check className="w-3 h-3" />
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-stone-600 leading-tight">
+              {/* Exclusive Payment Method: Bizum ONLY after WhatsApp Confirmation */}
+              <div className="p-3.5 bg-cyan-50/90 border-2 border-cyan-300 rounded-2xl text-xs text-cyan-950 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-cinzel font-bold text-xs sm:text-sm text-cyan-950 flex items-center gap-1.5">
+                    <Smartphone className="w-4 h-4 text-cyan-700 shrink-0" />
+                    <span>
                       {language === 'es'
-                        ? 'Tarjeta, Apple Pay o G-Pay mediante pasarela cifrada de Stripe.'
-                        : 'Card, Apple Pay, or G-Pay via encrypted Stripe checkout.'}
-                    </p>
-                  </button>
-
-                  {/* Option 2: Bizum */}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPaymentMethod('bizum')}
-                    className={`p-3 rounded-xl border-2 text-left transition cursor-pointer flex flex-col justify-between gap-1.5 ${
-                      selectedPaymentMethod === 'bizum'
-                        ? 'bg-cyan-50/90 border-cyan-600 ring-2 ring-cyan-500/25 shadow-xs'
-                        : 'bg-white border-stone-200 hover:border-stone-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Smartphone className="w-4 h-4 text-cyan-700 shrink-0" />
-                        <span className="font-bold text-xs text-stone-900 font-cinzel">
-                          Bizum
-                        </span>
-                      </div>
-                      {selectedPaymentMethod === 'bizum' && (
-                        <span className="w-4 h-4 rounded-full bg-cyan-600 text-white flex items-center justify-center shrink-0">
-                          <Check className="w-3 h-3" />
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-stone-600 leading-tight">
-                      {language === 'es'
-                        ? `Envío directo al ${BIZUM_PHONE_DISPLAY} indicando tu código de reserva.`
-                        : `Direct transfer to ${BIZUM_PHONE_DISPLAY} with your booking code.`}
-                    </p>
-                  </button>
+                        ? 'Forma de pago: Bizum tras confirmar por WhatsApp'
+                        : 'Payment: Bizum after WhatsApp confirmation'}
+                    </span>
+                  </span>
+                  <span className="font-cinzel font-black text-sm text-[#8A0F1A]">
+                    {selectedDateChoice.price}€
+                  </span>
                 </div>
 
-                {selectedPaymentMethod === 'bizum' ? (
-                  <div className="p-3 bg-cyan-50/80 border border-cyan-300 rounded-xl text-xs text-cyan-950 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="font-bold flex items-center gap-1.5">
-                        <Smartphone className="w-4 h-4 text-cyan-700" />
-                        {language === 'es' ? 'Número de Bizum oficial:' : 'Official Bizum number:'}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono font-extrabold text-sm text-cyan-900 bg-white px-2.5 py-0.5 rounded-lg border border-cyan-300">
-                          {BIZUM_PHONE_DISPLAY}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleCopyBizumPhone}
-                          className="inline-flex items-center gap-1 bg-cyan-700 hover:bg-cyan-800 text-white text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer transition"
-                        >
-                          <Copy className="w-3 h-3" />
-                          <span>{copiedBizum ? (language === 'es' ? '¡Copiado!' : 'Copied!') : (language === 'es' ? 'Copiar' : 'Copy')}</span>
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-cyan-900 leading-snug">
-                      {language === 'es'
-                        ? `Al enviar tu solicitud te daremos tu código de reserva y formulario imprimible para que realices el Bizum de ${selectedDateChoice.price}€ al ${BIZUM_PHONE_DISPLAY} y lo confirmes por WhatsApp.`
-                        : `After submitting your request you will receive your booking code and printable form to send the ${selectedDateChoice.price}€ Bizum to ${BIZUM_PHONE_DISPLAY} and confirm via WhatsApp.`}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-stone-500 px-1">
+                <ol className="space-y-1.5 text-[11px] text-cyan-950 leading-snug list-decimal list-inside">
+                  <li>
+                    <strong>{language === 'es' ? 'Paso 1 · Confirmación por WhatsApp:' : 'Step 1 · WhatsApp Confirmation:'}</strong>{' '}
                     {language === 'es'
-                      ? 'Al enviar se guardarán tus datos de visita y serás redirigido a la pasarela cifrada de Stripe para formalizar el abono.'
-                      : 'Upon submitting, your visit details will be recorded and you will be directed to Stripe to complete payment.'}
-                  </p>
-                )}
+                      ? `Envía tus datos aquí y pulsa "Confirmar por WhatsApp" para validar disponibilidad y franja horaria al ${BIZUM_PHONE_DISPLAY}.`
+                      : `Submit your details here and tap "Confirm via WhatsApp" to verify availability and time slot at ${BIZUM_PHONE_DISPLAY}.`}
+                  </li>
+                  <li>
+                    <strong>{language === 'es' ? 'Paso 2 · Pago por Bizum:' : 'Step 2 · Bizum Payment:'}</strong>{' '}
+                    {language === 'es'
+                      ? `Una vez te confirmemos la reserva por WhatsApp, abona ${selectedDateChoice.price}€ exclusivamente por Bizum al ${BIZUM_PHONE_DISPLAY}.`
+                      : `Only once we confirm your visit via WhatsApp, send ${selectedDateChoice.price}€ exclusively via Bizum to ${BIZUM_PHONE_DISPLAY}.`}
+                  </li>
+                </ol>
+
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-cyan-200/80">
+                  <span className="text-[11px] font-semibold text-cyan-900">
+                    {language === 'es' ? 'Teléfono WhatsApp y Bizum:' : 'WhatsApp & Bizum phone:'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-extrabold text-xs sm:text-sm text-cyan-950 bg-white px-2.5 py-0.5 rounded-lg border border-cyan-300">
+                      {BIZUM_PHONE_DISPLAY}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyBizumPhone}
+                      className="inline-flex items-center gap-1 bg-cyan-700 hover:bg-cyan-800 text-white text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer transition"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{copiedBizum ? (language === 'es' ? '¡Copiado!' : 'Copied!') : (language === 'es' ? 'Copiar' : 'Copy')}</span>
+                    </button>
+                  </div>
+                </div>
               </div>
+
+              {submitError && (
+                <div className="p-3 bg-red-50 border border-red-300 rounded-xl text-red-800 text-xs font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>{submitError}</span>
+                </div>
+              )}
 
               {/* Submit Button or Full Agenda Alert Button */}
               {isCurrentDateFull ? (
@@ -950,36 +844,25 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       : "⚠️ Santa's schedule is full for this day (7 of 7 slots booked). Please select another date."}
                   </p>
                 </div>
-              ) : selectedPaymentMethod === 'bizum' ? (
-                <button
-                  type="submit"
-                  className="w-full font-extrabold py-3.5 px-6 rounded-xl shadow-lg transition transform active:scale-[0.99] flex items-center justify-center gap-2 text-xs sm:text-sm uppercase tracking-wider cursor-pointer bg-gradient-to-r from-cyan-700 via-teal-700 to-cyan-700 hover:from-cyan-800 hover:to-teal-800 text-white shadow-cyan-950/20"
-                >
-                  <Smartphone className="w-4 h-4 text-cyan-200" />
-                  <span>
-                    {language === 'es'
-                      ? `Confirmar Solicitud y Pagar por Bizum · ${selectedDateChoice.price}€`
-                      : `Confirm Request & Pay via Bizum · ${selectedDateChoice.price}€`}
-                  </span>
-                </button>
               ) : (
                 <button
                   type="submit"
-                  disabled={isProcessingGPay}
-                  className="w-full font-extrabold py-3.5 px-6 rounded-xl shadow-lg transition transform active:scale-[0.99] flex items-center justify-center gap-2 text-xs sm:text-sm uppercase tracking-wider cursor-pointer bg-gradient-to-r from-[#8A0F1A] via-red-700 to-[#8A0F1A] hover:from-red-700 hover:to-red-800 text-white shadow-red-950/20"
+                  disabled={isSubmitting}
+                  className="w-full font-extrabold py-3.5 px-6 rounded-xl shadow-lg transition transform active:scale-[0.99] flex items-center justify-center gap-2 text-xs sm:text-sm uppercase tracking-wider cursor-pointer bg-gradient-to-r from-[#8A0F1A] via-red-700 to-[#8A0F1A] hover:from-red-700 hover:to-red-800 text-white shadow-red-950/20 disabled:opacity-60"
                 >
-                  {isProcessingGPay ? (
+                  {isSubmitting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin text-amber-300" />
-                      <span>{language === 'es' ? 'Conectando con Stripe...' : 'Connecting to Stripe...'}</span>
+                      <span>{language === 'es' ? 'Registrando solicitud...' : 'Saving request...'}</span>
                     </>
                   ) : (
                     <>
-                      <GooglePayIcon />
+                      <Send className="w-4 h-4 text-amber-300" />
                       <span>
-                        {language === 'es' ? 'Enviar Solicitud y Pagar en Stripe' : 'Submit & Pay on Stripe'} · {selectedDateChoice.price}€
+                        {language === 'es'
+                          ? `Enviar Solicitud de Reserva · ${selectedDateChoice.price}€`
+                          : `Submit Booking Request · ${selectedDateChoice.price}€`}
                       </span>
-                      <ExternalLink className="w-4 h-4 text-amber-300" />
                     </>
                   )}
                 </button>
@@ -1039,80 +922,84 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               </p>
               <div className="flex items-center justify-between pt-1.5 border-t border-stone-100">
                 <span className="font-bold text-stone-600">{language === 'es' ? 'Método de Pago:' : 'Payment Method:'}</span>
-                {confirmedBooking.paymentMethod?.toLowerCase().includes('bizum') ? (
-                  <span className="inline-flex items-center gap-1 font-bold text-cyan-900 bg-cyan-50 px-2 py-0.5 rounded-full border border-cyan-300">
-                    <Smartphone className="w-3 h-3 text-cyan-700" />
-                    Bizum · {BIZUM_PHONE_DISPLAY}
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    <Check className="w-3 h-3 text-emerald-600" />
-                    Stripe / G-Pay · {language === 'es' ? 'Enlace Oficial' : 'Official Link'}
-                  </span>
-                )}
+                <span className="inline-flex items-center gap-1 font-bold text-cyan-900 bg-cyan-50 px-2 py-0.5 rounded-full border border-cyan-300">
+                  <Smartphone className="w-3 h-3 text-cyan-700" />
+                  Bizum · {BIZUM_PHONE_DISPLAY}
+                </span>
               </div>
             </div>
 
-            {/* Payment Instructions / Action */}
-            {confirmedBooking.paymentMethod?.toLowerCase().includes('bizum') ? (
-              <div className="bg-cyan-50 border-2 border-cyan-400 rounded-2xl p-4 text-left max-w-md mx-auto space-y-2.5 shadow-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-cinzel font-bold text-xs sm:text-sm text-cyan-950 flex items-center gap-1.5">
-                    <Smartphone className="w-4 h-4 text-cyan-700" />
-                    {language === 'es' ? 'Instrucciones para pagar por Bizum' : 'Bizum Payment Instructions'}
-                  </span>
-                  <span className="font-cinzel font-black text-base text-[#8A0F1A]">
-                    {confirmedBooking.price}€
-                  </span>
-                </div>
-                <div className="bg-white rounded-xl p-3 border border-cyan-200 space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-stone-600 font-semibold">
-                      {language === 'es' ? 'Teléfono Bizum:' : 'Bizum Phone:'}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <strong className="font-mono text-sm text-cyan-950">{BIZUM_PHONE_DISPLAY}</strong>
-                      <button
-                        type="button"
-                        onClick={handleCopyBizumPhone}
-                        className="inline-flex items-center gap-1 bg-cyan-700 hover:bg-cyan-800 text-white text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer"
-                      >
-                        <Copy className="w-3 h-3" />
-                        <span>{copiedBizum ? (language === 'es' ? '¡Copiado!' : 'Copied!') : (language === 'es' ? 'Copiar' : 'Copy')}</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-stone-600 font-semibold">
-                      {language === 'es' ? 'Concepto obligatorio:' : 'Required concept:'}
-                    </span>
-                    <strong className="font-mono text-xs text-[#8A0F1A]">
-                      {confirmedBooking.code} · {confirmedBooking.fullName}
-                    </strong>
-                  </div>
-                </div>
-                <p className="text-[11px] text-cyan-900 leading-snug">
+            {/* Step 1: Confirm via WhatsApp */}
+            <div className="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-4 text-left max-w-md mx-auto space-y-2.5 shadow-xs">
+              <p className="font-cinzel font-bold text-xs sm:text-sm text-emerald-950 flex items-center gap-1.5">
+                <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
                   {language === 'es'
-                    ? 'Envía el Bizum desde tu app bancaria y pulsa "Confirmar por WhatsApp" para validar tu plaza al instante. También puedes imprimir ya tu formulario oficial abajo.'
-                    : 'Send the Bizum from your banking app and tap "Confirm via WhatsApp" to validate your slot immediately. You can also print your official visit form below.'}
-                </p>
+                    ? 'Paso 1 (Obligatorio): Confirma tu reserva por WhatsApp'
+                    : 'Step 1 (Required): Confirm your booking on WhatsApp'}
+                </span>
+              </p>
+              <p className="text-[11px] text-emerald-900 leading-snug">
+                {language === 'es'
+                  ? 'Pulsa el botón verde para enviarnos tu solicitud por WhatsApp y que te confirmemos tu plaza y hora estimada.'
+                  : 'Tap the green button to send your request via WhatsApp so we can confirm your slot and arrival time.'}
+              </p>
+              <a
+                href={getWhatsAppConfirmUrl(confirmedBooking)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3 px-4 rounded-xl text-xs sm:text-sm shadow transition cursor-pointer"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>{t.confirmViaWhatsApp}</span>
+              </a>
+            </div>
+
+            {/* Step 2: Bizum Payment ONLY after WhatsApp confirmation */}
+            <div className="bg-cyan-50 border-2 border-cyan-400 rounded-2xl p-4 text-left max-w-md mx-auto space-y-2.5 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-cinzel font-bold text-xs sm:text-sm text-cyan-950 flex items-center gap-1.5">
+                  <Smartphone className="w-4 h-4 text-cyan-700 shrink-0" />
+                  {language === 'es'
+                    ? 'Paso 2: Pago por Bizum (solo tras confirmar)'
+                    : 'Step 2: Bizum Payment (only after confirmation)'}
+                </span>
+                <span className="font-cinzel font-black text-base text-[#8A0F1A]">
+                  {confirmedBooking.price}€
+                </span>
               </div>
-            ) : (
-              <div className="pt-1">
-                <a
-                  href={currentStripeUrl}
-                  target="_top"
-                  rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 bg-[#8A0F1A] hover:bg-[#A61C24] text-white font-extrabold py-3.5 px-5 rounded-xl text-xs sm:text-sm shadow-md shadow-red-950/20 transition cursor-pointer text-center"
-                >
-                  <GooglePayIcon />
-                  <span>
-                    {language === 'es' ? 'Ir al Pago Seguro en Stripe' : 'Proceed to Secure Stripe Checkout'} ({confirmedBooking.price}€)
+              <div className="bg-white rounded-xl p-3 border border-cyan-200 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-stone-600 font-semibold">
+                    {language === 'es' ? 'Teléfono Bizum:' : 'Bizum Phone:'}
                   </span>
-                  <ExternalLink className="w-4 h-4 text-amber-300" />
-                </a>
+                  <div className="flex items-center gap-1.5">
+                    <strong className="font-mono text-sm text-cyan-950">{BIZUM_PHONE_DISPLAY}</strong>
+                    <button
+                      type="button"
+                      onClick={handleCopyBizumPhone}
+                      className="inline-flex items-center gap-1 bg-cyan-700 hover:bg-cyan-800 text-white text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{copiedBizum ? (language === 'es' ? '¡Copiado!' : 'Copied!') : (language === 'es' ? 'Copiar' : 'Copy')}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-stone-600 font-semibold">
+                    {language === 'es' ? 'Concepto obligatorio:' : 'Required concept:'}
+                  </span>
+                  <strong className="font-mono text-xs text-[#8A0F1A] text-right">
+                    {confirmedBooking.code} · {confirmedBooking.fullName}
+                  </strong>
+                </div>
               </div>
-            )}
+              <p className="text-[11px] text-cyan-900 leading-snug">
+                {language === 'es'
+                  ? 'No realices el Bizum hasta recibir nuestra confirmación por WhatsApp. Una vez confirmada tu visita, realiza el envío desde tu app bancaria con el concepto indicado.'
+                  : 'Please wait for our WhatsApp confirmation before sending the Bizum. Once confirmed, send the payment from your banking app with the reference above.'}
+              </p>
+            </div>
 
             <div className="bg-amber-50/90 border border-amber-300 rounded-xl p-3 text-left text-xs max-w-md mx-auto space-y-1">
               <p className="font-bold text-amber-950 text-xs">
@@ -1123,17 +1010,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               </p>
             </div>
 
-            {/* Quick Action Buttons */}
-            <div className="flex flex-col sm:flex-row gap-2 justify-center pt-2">
-              <a
-                href={getWhatsAppConfirmUrl(confirmedBooking)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl text-xs shadow transition cursor-pointer"
+            {/* Secondary Action Buttons */}
+            <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => onOpenVoucher(confirmedBooking)}
+                className="inline-flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-red-950 font-bold py-2.5 px-4 rounded-xl text-xs shadow transition cursor-pointer"
               >
-                <MessageCircle className="w-4 h-4" />
-                <span>{t.confirmViaWhatsApp}</span>
-              </a>
+                <FileText className="w-4 h-4" />
+                <span>{t.viewVoucher}</span>
+              </button>
 
               <a
                 href={getGoogleCalendarUrl(confirmedBooking)}
@@ -1144,15 +1030,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 <Calendar className="w-4 h-4" />
                 <span>{t.syncCalendar}</span>
               </a>
-
-              <button
-                type="button"
-                onClick={() => onOpenVoucher(confirmedBooking)}
-                className="inline-flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-red-950 font-bold py-2.5 px-4 rounded-xl text-xs shadow transition cursor-pointer"
-              >
-                <FileText className="w-4 h-4" />
-                <span>{t.viewVoucher}</span>
-              </button>
             </div>
 
             <div className="pt-2">

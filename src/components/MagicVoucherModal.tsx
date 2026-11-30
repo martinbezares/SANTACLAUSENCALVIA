@@ -17,16 +17,17 @@ export const MagicVoucherModal: React.FC<MagicVoucherModalProps> = ({
 }) => {
   if (!booking) return null;
 
-  const isPaid = justPaid || booking.status === 'confirmada';
+  const isConfirmed = justPaid || booking.status === 'confirmada';
 
   const handlePrint = () => {
     window.print();
   };
 
-  const isBizum = Boolean(booking.paymentMethod?.toLowerCase().includes('bizum'));
-
   const whatsappConfirmUrl = (() => {
-    const payMethodText = booking.paymentMethod || 'Stripe';
+    const payMethodText =
+      language === 'es'
+        ? 'Bizum (+34 661 532 237) · Solo tras confirmar por WhatsApp'
+        : 'Bizum (+34 661 532 237) · Only after WhatsApp confirmation';
     const text =
       language === 'es'
         ? `🎅 ¡Hola! Te envío los datos de mi visita de Santa Claus.\n\n*Código:* ${booking.code}\n*Familia:* ${booking.fullName}\n*Teléfono:* ${booking.phone}\n*Fecha:* ${booking.dateLabel}\n*Franja:* ${booking.timeSlot}\n*Zona / Dirección:* ${booking.zone} · ${booking.address}\n*Niños:* ${booking.kidsInfo}\n*Método de pago:* ${payMethodText}\n*Notas / Regalos:* ${booking.notes}`
@@ -52,14 +53,14 @@ export const MagicVoucherModal: React.FC<MagicVoucherModalProps> = ({
           <X className="w-5 h-5" />
         </button>
 
-        {/* Paid Celebration Banner (visible on screen after Stripe return, hidden when printing) */}
-        {isPaid && (
+        {/* Confirmed Celebration Banner (hidden when printing) */}
+        {isConfirmed && (
           <div className="bg-gradient-to-r from-emerald-700 via-emerald-600 to-emerald-700 text-white px-4 py-3 flex items-center justify-center gap-2.5 text-center border-b-2 border-amber-400 print:hidden">
             <CheckCircle2 className="w-5 h-5 text-amber-300 shrink-0" />
             <p className="text-xs sm:text-sm font-bold">
               {language === 'es'
-                ? '¡Pago confirmado con éxito! Ya puedes imprimir o guardar tu formulario oficial para la visita de Santa.'
-                : 'Payment successfully confirmed! You can now print or save your official Santa visit form.'}
+                ? '¡Reserva confirmada con éxito! Ya puedes imprimir o guardar tu formulario oficial para la visita de Santa.'
+                : 'Booking successfully confirmed! You can now print or save your official Santa visit form.'}
             </p>
           </div>
         )}
@@ -161,19 +162,18 @@ export const MagicVoucherModal: React.FC<MagicVoucherModalProps> = ({
                 <span className="font-bold text-stone-600 shrink-0">
                   {language === 'es' ? 'Forma de Pago:' : 'Payment Method:'}
                 </span>
-                {isBizum ? (
-                  <span className="font-bold text-cyan-900 bg-cyan-100/90 px-2.5 py-0.5 rounded text-[11px] border border-cyan-300 text-right">
-                    Bizum (+34 661 532 237) · {language === 'es' ? `Concepto: ${booking.code}` : `Ref: ${booking.code}`}
+                {isConfirmed ? (
+                  <span className="font-bold text-emerald-900 bg-emerald-100/90 px-2.5 py-0.5 rounded text-[11px] border border-emerald-300 text-right">
+                    {language === 'es'
+                      ? '✓ CONFIRMADA · Bizum (+34 661 532 237)'
+                      : '✓ CONFIRMED · Bizum (+34 661 532 237)'}
                   </span>
                 ) : (
-                  <span className="font-bold text-emerald-800 bg-emerald-100/90 px-2.5 py-0.5 rounded text-[11px] border border-emerald-300">
-                    {isPaid
-                      ? language === 'es'
-                        ? '✓ PAGADO Y CONFIRMADO (Stripe)'
-                        : '✓ PAID & CONFIRMED (Stripe)'
-                      : language === 'es'
-                      ? 'Stripe / Google Pay / Tarjeta'
-                      : 'Stripe / Google Pay / Card'}
+                  <span className="font-bold text-cyan-900 bg-cyan-100/90 px-2.5 py-0.5 rounded text-[11px] border border-cyan-300 text-right">
+                    Bizum (+34 661 532 237) ·{' '}
+                    {language === 'es'
+                      ? `Solo tras confirmar por WhatsApp · Ref: ${booking.code}`
+                      : `Only after WhatsApp confirmation · Ref: ${booking.code}`}
                   </span>
                 )}
               </div>
@@ -194,18 +194,18 @@ export const MagicVoucherModal: React.FC<MagicVoucherModalProps> = ({
                   {language === 'es' ? 'ESTADO:' : 'STATUS:'}{' '}
                   <span
                     className={`font-bold px-2 py-0.5 rounded ${
-                      isPaid
+                      isConfirmed
                         ? 'text-emerald-900 bg-emerald-100 border border-emerald-300'
                         : 'text-amber-800 bg-amber-100'
                     }`}
                   >
-                    {isPaid
+                    {isConfirmed
                       ? language === 'es'
-                        ? 'RESERVA PAGADA · RUTA EN ORGANIZACIÓN'
-                        : 'PAID BOOKING · ROUTE IN PROGRESS'
+                        ? 'RESERVA CONFIRMADA · RUTA EN ORGANIZACIÓN'
+                        : 'BOOKING CONFIRMED · ROUTE IN PROGRESS'
                       : language === 'es'
-                      ? 'SOLICITUD REGISTRADA · RUTA EN ORGANIZACIÓN'
-                      : 'REQUEST RECORDED · ROUTE IN PROGRESS'}
+                      ? 'SOLICITUD REGISTRADA · PENDIENTE DE WHATSAPP'
+                      : 'REQUEST RECORDED · PENDING WHATSAPP CONFIRMATION'}
                   </span>
                 </p>
               </div>
